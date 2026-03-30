@@ -1,0 +1,9 @@
+# Environment variables (to protect API key not go to github) 
+.env
+
+# Python cache (removing unnecessary python files)
+__pycache__/
+*.pyc
+
+# Virtual environment (avoiding large files)
+venv/

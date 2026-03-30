@@ -1,12 +1,21 @@
 from flask import Flask, request, jsonify
 import joblib
 import pandas as pd
+import googlemaps
+import os
+from dotenv import load_dotenv
+
+load_dotenv()
 
 app = Flask(__name__)
 
-# Load trained model and training column order
+# Load trained model and feature order
 model = joblib.load("final_model.pkl")
 model_columns = joblib.load("model_columns.pkl")
+
+# Load API key from environment
+API_KEY = os.getenv("GOOGLE_MAPS_API_KEY")
+gmaps = googlemaps.Client(key=API_KEY)
 
 def get_provider_options(base_fare):
     return {
@@ -24,6 +33,27 @@ def get_recommendation(options):
         "recommended_price": options[best_provider]
     }
 
+def get_route_data(pickup, dropoff):
+    directions = gmaps.directions(
+        pickup,
+        dropoff,
+        mode="driving",
+        departure_time="now"
+    )
+
+    if not directions:
+        return None
+
+    leg = directions[0]["legs"][0]
+
+    distance_km = leg["distance"]["value"] / 1000
+    duration_min = leg["duration"]["value"] / 60
+
+    return {
+        "distance_km": round(distance_km, 2),
+        "duration_min": round(duration_min, 2)
+    }
+
 @app.route("/")
 def home():
     return "Taxi Fare API Running"
@@ -31,47 +61,55 @@ def home():
 @app.route("/predict", methods=["GET", "POST"])
 def predict():
     if request.method == "GET":
-        return "Use POST request with JSON data"
+        return "Use POST request with pickup and dropoff JSON data"
 
     data = request.json
 
-    # Build raw input dictionary
+    pickup = data.get("pickup")
+    dropoff = data.get("dropoff")
+
+    if not pickup or not dropoff:
+        return jsonify({"error": "pickup and dropoff are required"}), 400
+
+    route_data = get_route_data(pickup, dropoff)
+
+    if route_data is None:
+        return jsonify({"error": "Could not retrieve route data"}), 400
+
     row = {
-        "Trip_Distance_km": data.get("Trip_Distance_km", 5),
-        "Passenger_Count": data.get("Passenger_Count", 1),
-        "Base_Fare": data.get("Base_Fare", 5.0),
-        "Per_Km_Rate": data.get("Per_Km_Rate", 2.2),
-        "Per_Minute_Rate": data.get("Per_Minute_Rate", 0.5),
-        "Trip_Duration_Minutes": data.get("Trip_Duration_Minutes", 10),
+        "Trip_Distance_km": route_data["distance_km"],
+        "Passenger_Count": 1,
+        "Base_Fare": 5.0,
+        "Per_Km_Rate": 2.2,
+        "Per_Minute_Rate": 0.5,
+        "Trip_Duration_Minutes": route_data["duration_min"],
 
-        "Day_of_Week_Weekend": data.get("Day_of_Week_Weekend", 0),
-        "Day_of_Week_Weekday": data.get("Day_of_Week_Weekday", 1),
+        "Day_of_Week_Weekend": 0,
+        "Day_of_Week_Weekday": 1,
 
-        "Time_of_Day_Evening": data.get("Time_of_Day_Evening", 0),
-        "Time_of_Day_Morning": data.get("Time_of_Day_Morning", 1),
-        "Time_of_Day_Night": data.get("Time_of_Day_Night", 0),
+        "Time_of_Day_Evening": 1,
+        "Time_of_Day_Morning": 0,
+        "Time_of_Day_Night": 0,
 
-        "Traffic_Conditions_Low": data.get("Traffic_Conditions_Low", 0),
-        "Traffic_Conditions_Medium": data.get("Traffic_Conditions_Medium", 1),
+        "Traffic_Conditions_Low": 0,
+        "Traffic_Conditions_Medium": 1,
 
-        "Weather_Rain": data.get("Weather_Rain", 0),
-        "Weather_Snow": data.get("Weather_Snow", 0)
+        "Weather_Rain": 0,
+        "Weather_Snow": 0
     }
 
-    # Convert to DataFrame
     input_data = pd.DataFrame([row])
-
-    # Force exact training column order
     input_data = input_data.reindex(columns=model_columns, fill_value=0)
 
-    # Predict base fare
     base_fare = model.predict(input_data)[0]
-
-    # Generate provider pricing
     options = get_provider_options(base_fare)
     recommendation = get_recommendation(options)
 
     return jsonify({
+        "pickup": pickup,
+        "dropoff": dropoff,
+        "distance_km": route_data["distance_km"],
+        "duration_min": route_data["duration_min"],
         "base_fare": round(base_fare, 2),
         "options": options,
         "recommendation": recommendation
