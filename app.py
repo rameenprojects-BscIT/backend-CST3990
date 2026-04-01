@@ -34,12 +34,69 @@ def get_provider_options(base_fare):
     }
 
 
-# Function to determine the cheapest provider
-def get_recommendation(options):
-    best_provider = min(options, key=options.get)
+# Function to simulate provider-specific ETA values
+def get_eta_options(base_eta):
     return {
-        "recommended_provider": best_provider,
-        "recommended_price": options[best_provider]
+        "Uber Sedan": round(base_eta * 0.98, 2),
+        "Uber SUV": round(base_eta * 0.95, 2),
+        "Careem Sedan": round(base_eta * 1.00, 2),
+        "Careem SUV": round(base_eta * 0.97, 2),
+        "Taxi": round(base_eta * 1.05, 2)
+    }
+
+
+# Function to determine the cheapest, fastest, and best overall provider
+def get_recommendations(price_options, eta_options):
+    # Cheapest provider is the one with the minimum fare
+    cheapest_provider = min(price_options, key=price_options.get)
+
+    # Fastest provider is the one with the minimum ETA
+    fastest_provider = min(eta_options, key=eta_options.get)
+
+    # Best overall provider balances both price and ETA
+    providers = price_options.keys()
+
+    min_price = min(price_options.values())
+    max_price = max(price_options.values())
+    min_eta = min(eta_options.values())
+    max_eta = max(eta_options.values())
+
+    scores = {}
+
+    for provider in providers:
+        # Normalize price scores
+        if max_price == min_price:
+            price_score = 0
+        else:
+            price_score = (price_options[provider] - min_price) / (max_price - min_price)
+
+        # Normalize ETA scores
+        if max_eta == min_eta:
+            eta_score = 0
+        else:
+            eta_score = (eta_options[provider] - min_eta) / (max_eta - min_eta)
+
+        # Lower combined score means better balance
+        scores[provider] = (price_score + eta_score) / 2
+
+    best_provider = min(scores, key=scores.get)
+
+    return {
+        "cheapest": {
+            "provider": cheapest_provider,
+            "price": price_options[cheapest_provider],
+            "eta": eta_options[cheapest_provider]
+        },
+        "fastest": {
+            "provider": fastest_provider,
+            "price": price_options[fastest_provider],
+            "eta": eta_options[fastest_provider]
+        },
+        "best_overall": {
+            "provider": best_provider,
+            "price": price_options[best_provider],
+            "eta": eta_options[best_provider]
+        }
     }
 
 
@@ -64,12 +121,21 @@ def get_route_data(pickup, dropoff):
     # Convert distance from meters to kilometers
     distance_km = leg["distance"]["value"] / 1000
 
-    # Convert duration from seconds to minutes
+    # Convert normal duration from seconds to minutes
     duration_min = leg["duration"]["value"] / 60
+
+    # Extract traffic-aware ETA if available
+    # This reflects current road congestion and live traffic conditions
+    if "duration_in_traffic" in leg:
+        eta_in_traffic_min = leg["duration_in_traffic"]["value"] / 60
+    else:
+        # Fallback to normal duration if traffic value is unavailable
+        eta_in_traffic_min = duration_min
 
     return {
         "distance_km": round(distance_km, 2),
-        "duration_min": round(duration_min, 2)
+        "duration_min": round(duration_min, 2),
+        "eta_in_traffic_min": round(eta_in_traffic_min, 2)
     }
 
 
@@ -149,7 +215,9 @@ def predict():
         "Base_Fare": 5.0,
         "Per_Km_Rate": 2.2,
         "Per_Minute_Rate": 0.5,
-        "Trip_Duration_Minutes": route_data["duration_min"],
+
+        # Use traffic-aware ETA so prediction reflects real road conditions
+        "Trip_Duration_Minutes": route_data["eta_in_traffic_min"],
 
         # Encoded categorical features (based on training dataset)
         "Day_of_Week_Weekend": 0,
@@ -176,10 +244,13 @@ def predict():
     base_fare = model.predict(input_data)[0]
 
     # Generate simulated provider prices
-    options = get_provider_options(base_fare)
+    price_options = get_provider_options(base_fare)
 
-    # Get best recommendation
-    recommendation = get_recommendation(options)
+    # Generate simulated provider-specific ETA values
+    eta_options = get_eta_options(route_data["eta_in_traffic_min"])
+
+    # Get cheapest, fastest, and best overall recommendations
+    recommendation = get_recommendations(price_options, eta_options)
 
     # Return final response as JSON
     return jsonify({
@@ -187,8 +258,10 @@ def predict():
         "dropoff": dropoff,
         "distance_km": route_data["distance_km"],
         "duration_min": route_data["duration_min"],
+        "eta_in_traffic_min": route_data["eta_in_traffic_min"],
         "base_fare": round(base_fare, 2),
-        "options": options,
+        "price_options": price_options,
+        "eta_options": eta_options,
         "recommendation": recommendation
     })
 
