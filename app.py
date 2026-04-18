@@ -11,6 +11,7 @@ from datetime import datetime
 from bson import ObjectId
 from openai import OpenAI
 from flask_jwt_extended import JWTManager, create_access_token, jwt_required, get_jwt_identity
+from flask_cors import CORS
 
 
 # Load environment variables from .env file (for API key security)
@@ -18,6 +19,7 @@ load_dotenv()
 
 # Initialize Flask app
 app = Flask(__name__)
+CORS(app)
 
 # Load JWT secret key securely from environment variables
 app.config["JWT_SECRET_KEY"] = os.getenv("JWT_SECRET_KEY")
